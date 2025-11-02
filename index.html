@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Face Detector</title>
+    <!-- 
+      This single file contains all HTML, CSS, and JavaScript.
+      We load Tailwind CSS from a CDN for easy styling.
+    -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Use the modern 'Inter' font family */
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Simple CSS animation for a loading spinner */
+        .spinner {
+            border: 4px solid rgba(0, 0, 0, .1);
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            border-left-color: #09f; /* Blue color */
+            animation: spin 1s ease infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen flex items-center justify-center p-4">
+
+    <!-- Main application card -->
+    <div class="bg-white rounded-xl shadow-2xl p-8 w-full max-w-2xl">
+        
+        <h1 class="text-3xl font-bold text-center text-gray-800 mb-6">
+            Face Detector
+        </h1>
+        <p class="text-center text-gray-600 mb-6">
+            Upload an image and the Python server will find the faces.
+        </p>
+
+        <!-- 1. File Upload Input -->
+        <div class="mb-4">
+            <label for="imageUpload" class="block text-sm font-medium text-gray-700 mb-2">
+                Choose an image:
+            </label>
+            <input type="file" id="imageUpload" accept="image/png, image/jpeg"
+                   class="block w-full text-sm text-gray-500
+                          file:mr-4 file:py-2 file:px-4
+                          file:rounded-lg file:border-0
+                          file:text-sm file:font-semibold
+                          file:bg-blue-50 file:text-blue-700
+                          hover:file:bg-blue-100 cursor-pointer"/>
+        </div>
+
+        <!-- 2. Action Button (Detect) -->
+        <div class="mb-4">
+            <button id="detectButton"
+                    class="w-full bg-blue-600 text-white font-bold py-3 px-6 rounded-lg
+                           hover:bg-blue-700 focus:outline-none focus:ring-2
+                           focus:ring-blue-500 focus:ring-opacity-50
+                           disabled:bg-gray-400 disabled:cursor-not-allowed
+                           flex items-center justify-center transition-all"
+                    disabled>
+                <!-- This spinner will be shown when loading -->
+                <div id="spinner" class="spinner mr-3 hidden"></div>
+                <span id="buttonText">Select an Image First</span>
+            </button>
+        </div>
+        
+        <!-- 3. Message Area (for errors or success) -->
+        <div id="messageArea" class="text-center text-gray-600 h-6 mb-4">
+            <!-- Messages like "Found 3 faces!" will appear here -->
+        </div>
+
+        <!-- 4. Image Preview Area -->
+        <div class="w-full bg-gray-200 rounded-lg overflow-hidden min-h-[200px]
+                    flex items-center justify-center p-4">
+            <img id="imagePreview" src="" alt="Image preview"
+                 class="max-w-full h-auto hidden rounded-md shadow-inner"/>
+            <span id="previewPlaceholder" class="text-gray-500">
+                Your image will appear here
+            </span>
+        </div>
+    </div>
+
+    <!-- All our JavaScript logic is here -->
+    <script>
+        // Get references to all our HTML elements
+        const uploadInput = document.getElementById('imageUpload');
+        const detectButton = document.getElementById('detectButton');
+        const buttonText = document.getElementById('buttonText');
+        const spinner = document.getElementById('spinner');
+        const imagePreview = document.getElementById('imagePreview');
+        const previewPlaceholder = document.getElementById('previewPlaceholder');
+        const messageArea = document.getElementById('messageArea');
+
+        // This variable will hold the image data to send to the server
+        let selectedImageBase64 = null;
+
+        // --- Event Listener for File Upload ---
+        uploadInput.addEventListener('change', (event) => {
+            const file = event.target.files[0];
+            if (!file) {
+                return;
+            }
+
+            // Use FileReader to read the file as a Base64 string
+            const reader = new FileReader();
+            
+            reader.onload = (e) => {
+                // e.target.result contains the Base64 string
+                selectedImageBase64 = e.target.result; 
+                
+                // Show the selected image in the preview box
+                imagePreview.src = selectedImageBase64;
+                imagePreview.classList.remove('hidden');
+                previewPlaceholder.classList.add('hidden');
+                
+                // Enable the "Detect" button and change its text
+                detectButton.disabled = false;
+                buttonText.textContent = 'Detect Faces';
+                messageArea.textContent = 'Image loaded. Ready to detect.';
+            };
+            
+            reader.onerror = () => {
+                messageArea.textContent = 'Error reading file.';
+                console.error('File reading error.');
+            };
+
+            // This starts the reading process
+            reader.readAsDataURL(file); 
+        });
+
+        // --- Event Listener for "Detect" Button Click ---
+        detectButton.addEventListener('click', async () => {
+            if (!selectedImageBase64) {
+                messageArea.textContent = 'Please select an image first.';
+                return;
+            }
+
+            // --- Show Loading State ---
+            setLoading(true);
+
+            try {
+                // Send the image to our Python server's /detect endpoint
+                // We must use the full URL for the server
+                const response = await fetch('http://127.0.0.1:5000/detect', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    // Send the image data as a JSON object
+                    body: JSON.stringify({
+                        image: selectedImageBase64
+                    })
+                });
+
+                if (!response.ok) {
+                    // Try to get a specific error message from the server
+                    let errorMsg = 'Server error. Check console.';
+                    try {
+                        const errorData = await response.json();
+                        errorMsg = errorData.error || errorMsg;
+                    } catch (e) { /* Server response wasn't JSON */ }
+                    throw new Error(errorMsg);
+                }
+
+                // Get the processed image back from the server
+                const data = await response.json();
+
+                // Update the image preview with the new image (with rectangles)
+                imagePreview.src = data.image;
+                
+                // Show the face count
+                const count = data.face_count;
+                if (count === 1) {
+                    messageArea.textContent = 'Success! Found 1 face.';
+                } else {
+                    messageArea.textContent = `Success! Found ${count} faces.`;
+                }
+
+            } catch (error) {
+                // Handle errors, especially "Failed to fetch"
+                if (error.message.includes('Failed to fetch')) {
+                    messageArea.textContent = 'Error: Cannot connect to Python server. Is it running?';
+                } else {
+                    messageArea.textContent = `Error: ${error.message}`;
+                }
+                console.error('Detection error:', error);
+            } finally {
+                // --- Hide Loading State ---
+                setLoading(false);
+            }
+        });
+        
+        // Helper function to manage the loading spinner and button state
+        function setLoading(isLoading) {
+             if (isLoading) {
+                spinner.classList.remove('hidden');
+                buttonText.textContent = 'Detecting...';
+                detectButton.disabled = true;
+                uploadInput.disabled = true;
+            } else {
+                spinner.classList.add('hidden');
+                buttonText.textContent = 'Detect Faces';
+                detectButton.disabled = false;
+                uploadInput.disabled = false;
+            }
+        }
+    </script>
+</body>
+</html>
+
